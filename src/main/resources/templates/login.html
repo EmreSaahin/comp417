@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign In — CipherMail</title>
+    <link rel="stylesheet" th:href="@{/css/ciphermail.css}">
+</head>
+<body class="auth-body">
+    <main class="auth-card">
+        <div class="auth-brand">
+            <div class="brand-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z"/>
+                    <rect x="9" y="10" width="6" height="5" rx="1"/>
+                    <path d="M10 10V8a2 2 0 114 0v2"/>
+                </svg>
+            </div>
+            <h1>CipherMail</h1>
+            <p class="brand-sub">Encrypted Email</p>
+        </div>
+
+        <div class="card-tabs">
+            <a th:href="@{/login}" class="tab-link active">Sign In</a>
+            <a th:href="@{/register}" class="tab-link">Sign Up</a>
+        </div>
+
+        <div th:if="${error}" class="alert alert-danger" th:text="${error}"></div>
+        <div th:if="${success}" class="alert alert-success" th:text="${success}"></div>
+
+        <form th:action="@{/login}" method="post">
+            <div class="form-group">
+                <label for="email">Email</label>
+                <input id="email" name="email" type="email"
+                       placeholder="alice@ciphermail.com" autocomplete="email" required>
+            </div>
+
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password"
+                       placeholder="Password" autocomplete="current-password" required>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+        </form>
+
+        <p class="card-footer-text">
+            No account? <a th:href="@{/register}" class="text-link">Sign Up</a>
+        </p>
+    </main>
+</body>
+</html>

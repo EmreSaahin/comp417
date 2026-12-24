@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CipherMail — Agent Network</title>
+    <link rel="stylesheet" th:href="@{/css/ciphermail.css}">
+</head>
+<body class="stage-body"
+      th:attr="data-active-agent=${activeAgent},data-user-email=${currentUser.email},data-token=${sessionToken}">
+    <!-- Minimal Top Bar -->
+    <header class="topbar">
+        <div class="topbar-brand">
+            <div class="brand-icon-sm">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3z"/>
+                </svg>
+            </div>
+            <span>CipherMail</span>
+        </div>
+
+        <div class="topbar-right">
+            <span class="user-pill" th:text="${currentUser.email}">alice@ciphermail.com</span>
+            <form th:action="@{/logout}" method="post">
+                <input type="hidden" name="token" th:value="${sessionToken}">
+                <button type="submit" class="btn btn-outline btn-sm">Sign Out</button>
+            </form>
+        </div>
+    </header>
+
+    <!-- 3-Agent Messaging Schema Stage -->
+    <main class="stage-main">
+        <div class="stage-title">
+            <h2>Secure Communication Channel</h2>
+        </div>
+
+        <section class="schema-canvas">
+            <div class="schema-top-row">
+                <!-- LEFT AGENT CARD (Logged-in user, or Agent A when viewing as Hacker) -->
+                <article id="card-left" class="agent-card agent-alice"
+                         th:classappend="${activeAgent == 'left'} ? ' is-you'">
+                    <div class="badge-row">
+                        <span class="role-badge badge-indigo">AGENT A</span>
+                        <span th:if="${activeAgent == 'left'}" class="you-badge">YOU</span>
+                    </div>
+                    <div class="agent-avatar avatar-indigo">
+                        <svg viewBox="0 0 64 64" fill="none">
+                            <path d="M16 24h32l-4-10H20l-4 10z" fill="currentColor" opacity="0.9"/>
+                            <rect x="11" y="23" width="42" height="4" rx="2" fill="currentColor"/>
+                            <circle cx="32" cy="34" r="9" fill="currentColor" opacity="0.22" stroke="currentColor" stroke-width="2"/>
+                            <rect x="24" y="31" width="7" height="4" rx="1.5" fill="currentColor"/>
+                            <rect x="33" y="31" width="7" height="4" rx="1.5" fill="currentColor"/>
+                            <line x1="31" y1="33" x2="33" y2="33" stroke="currentColor" stroke-width="2"/>
+                            <path d="M16 56c0-8 7-13 16-13s16 5 16 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                            <path d="M27 44l5 8 5-8" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <h3 id="left-agent-name" th:text="${leftAgent != null ? leftAgent.fullName : 'Agent Alice'}">Agent Alice</h3>
+                    <code id="left-agent-email" class="agent-mail"
+                          th:text="${leftAgent != null ? leftAgent.email : 'alice@ciphermail.com'}">alice@ciphermail.com</code>
+
+                    <!-- Inbox icon under logged-in user -->
+                    <button th:if="${activeAgent == 'left'}" type="button"
+                            class="mail-action-btn mail-action-indigo js-open-inbox"
+                            title="Open Inbox">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/>
+                            <path d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"/>
+                        </svg>
+                        <span id="inbox-badge" class="action-count hidden">0</span>
+                    </button>
+                </article>
+
+                <!-- ENCRYPTED CHANNEL BRIDGE -->
+                <div id="channel-bridge" class="channel-bridge">
+                    <div id="wire-algos" class="channel-pills">
+                        <span class="algo-pill">AES-256</span>
+                        <span class="algo-pill">RSA</span>
+                        <span class="algo-pill">SHA-256</span>
+                    </div>
+
+                    <div class="wire-track">
+                        <span class="wire-arrow left">◀</span>
+                        <div class="wire-line">
+                            <div id="wire-progress" class="wire-progress"></div>
+                            <div id="moving-packet" class="moving-packet hidden" title="Encrypted Packet">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                    <rect x="3" y="5" width="18" height="14" rx="2"/>
+                                    <path d="M3 7l9 6 9-6"/>
+                                </svg>
+                            </div>
+                        </div>
+                        <span class="wire-arrow right">▶</span>
+                    </div>
+
+                    <div id="wire-status" class="wire-label">🔒 Channel Idle</div>
+
+                    <div class="mitm-tap">
+                        <div class="mitm-line">
+                            <span id="tap-dot" class="tap-dot"></span>
+                        </div>
+                        <span class="mitm-tag">MITM Tap</span>
+                        <span class="mitm-arrow">▼</span>
+                    </div>
+                </div>
+
+                <!-- RIGHT AGENT CARD (Recipient user — dynamically switchable if >1 registered users) -->
+                <article id="card-right" class="agent-card agent-bob">
+                    <div class="badge-row">
+                        <span class="role-badge badge-emerald">AGENT B</span>
+                    </div>
+                    <div class="agent-avatar avatar-emerald">
+                        <svg viewBox="0 0 64 64" fill="none">
+                            <path d="M16 24h32l-4-10H20l-4 10z" fill="currentColor" opacity="0.9"/>
+                            <rect x="11" y="23" width="42" height="4" rx="2" fill="currentColor"/>
+                            <circle cx="32" cy="34" r="9" fill="currentColor" opacity="0.22" stroke="currentColor" stroke-width="2"/>
+                            <rect x="24" y="31" width="7" height="4" rx="1.5" fill="currentColor"/>
+                            <rect x="33" y="31" width="7" height="4" rx="1.5" fill="currentColor"/>
+                            <line x1="31" y1="33" x2="33" y2="33" stroke="currentColor" stroke-width="2"/>
+                            <path d="M16 56c0-8 7-13 16-13s16 5 16 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+                            <path d="M27 44l5 8 5-8" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+                    <h3 id="right-agent-name" th:text="${rightAgent != null ? rightAgent.fullName : 'Agent Bob'}">Agent Bob</h3>
+                    <code id="right-agent-email" class="agent-mail"
+                          th:text="${rightAgent != null ? rightAgent.email : 'bob@ciphermail.com'}">bob@ciphermail.com</code>
+
+                    <!-- Switch target user when more than 1 other registered user exists -->
+                    <select th:if="${activeAgent == 'left' and otherUsers.size() > 1}"
+                            id="target-user-select" class="agent-select">
+                        <option th:each="u : ${otherUsers}"
+                                th:value="${u.email}"
+                                th:attr="data-name=${u.fullName}"
+                                th:text="${u.fullName}"></option>
+                    </select>
+
+                    <!-- Send Mail icon under target agent -->
+                    <button th:if="${activeAgent == 'left' and rightAgent != null}" type="button"
+                            id="send-mail-btn"
+                            class="mail-action-btn mail-action-emerald js-open-compose"
+                            th:attr="data-target-name=${rightAgent.fullName},data-target-email=${rightAgent.email}"
+                            title="Send Encrypted Mail">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="5" width="18" height="14" rx="2"/>
+                            <path d="M3 7l9 6 9-6"/>
+                        </svg>
+                    </button>
+                </article>
+            </div>
+
+            <!-- BOTTOM CENTER: AGENT EVE (HACKER / ADMIN) -->
+            <div class="schema-bottom-row">
+                <article id="card-eve" class="agent-card agent-eve"
+                         th:classappend="${activeAgent == 'eve'} ? ' is-you'">
+                    <div class="badge-row">
+                        <span class="role-badge badge-crimson">INTERCEPTOR · HACKER</span>
+                        <span th:if="${activeAgent == 'eve'}" class="you-badge">YOU</span>
+                    </div>
+                    <div class="agent-avatar avatar-crimson">
+                        <svg viewBox="0 0 64 64" fill="none">
+                            <path d="M14 48c0-18 6-34 18-34s18 16 18 34" fill="currentColor" opacity="0.16" stroke="currentColor" stroke-width="2.5"/>
+                            <path d="M20 44c2-12 5-22 12-22s10 10 12 22" stroke="currentColor" stroke-width="2" opacity="0.65"/>
+                            <circle cx="27" cy="34" r="2.2" fill="currentColor"/>
+                            <circle cx="37" cy="34" r="2.2" fill="currentColor"/>
+                            <rect x="18" y="47" width="28" height="10" rx="2" fill="currentColor" opacity="0.22" stroke="currentColor" stroke-width="2"/>
+                            <line x1="25" y1="52" x2="39" y2="52" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                    </div>
+                    <h3>Agent Eve</h3>
+                    <code class="agent-mail">hacker@ciphermail.com</code>
+
+                    <!-- Intercept & Attack icon under Eve when logged in as Hacker -->
+                    <button th:if="${activeAgent == 'eve'}" type="button"
+                            id="hacker-attack-btn"
+                            class="mail-action-btn mail-action-crimson js-open-hacker"
+                            title="Intercept &amp; Attack Packet">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="5" width="18" height="14" rx="2"/>
+                            <path d="M3 7l9 6 9-6"/>
+                        </svg>
+                        <span id="hacker-packet-badge" class="action-count hidden">1</span>
+                    </button>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <!-- Compact Compose Popup -->
+    <div id="compose-modal" class="modal-backdrop hidden">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="modal-title">Send Mail</h3>
+                    <code id="modal-target-email" class="agent-mail">bob@ciphermail.com</code>
+                </div>
+                <button type="button" id="close-modal-btn" class="modal-close" aria-label="Close">✕</button>
+            </div>
+
+            <form id="compose-form" class="modal-body">
+                <div class="form-group">
+                    <label for="crypto-suite">Encryption Method</label>
+                    <select id="crypto-suite" name="cryptoSuite">
+                        <option value="AES256_RSA_SHA256">AES-256 + RSA + SHA-256</option>
+                        <option value="AES128_RSA_SHA256">AES-128 + RSA + SHA-256</option>
+                        <option value="AES256_RSA_SHA512">AES-256 + RSA + SHA-512</option>
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="mail-subject">Subject</label>
+                    <input id="mail-subject" name="subject" type="text" placeholder="Subject" required>
+                </div>
+
+                <div class="form-group">
+                    <label for="mail-body">Message</label>
+                    <textarea id="mail-body" name="body" rows="4" placeholder="Write your message..." required></textarea>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" id="cancel-modal-btn" class="btn btn-outline btn-sm">Cancel</button>
+                    <button type="submit" class="btn btn-primary btn-sm">🔒 Encrypt &amp; Send</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Compact Inbox Popup -->
+    <div id="inbox-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-inbox">
+            <div class="modal-header">
+                <div>
+                    <h3>Inbox</h3>
+                    <code class="agent-mail" th:text="${currentUser.email}">alice@ciphermail.com</code>
+                </div>
+                <button type="button" id="close-inbox-btn" class="modal-close" aria-label="Close">✕</button>
+            </div>
+
+            <div class="modal-body">
+                <div id="inbox-list" class="inbox-list"></div>
+
+                <div id="inbox-detail" class="inbox-detail hidden">
+                    <button type="button" id="inbox-back-btn" class="btn btn-outline btn-sm" style="margin-bottom:12px;">
+                        ← Back
+                    </button>
+                    <div class="inbox-detail-head">
+                        <h4 id="inbox-detail-subject">Subject</h4>
+                        <span id="inbox-detail-method" class="algo-pill active-pill">AES-256 + RSA + SHA-256</span>
+                    </div>
+                    <div class="inbox-detail-meta">
+                        <span id="inbox-detail-from">From: bob@ciphermail.com</span>
+                        <span id="inbox-detail-time"></span>
+                    </div>
+                    <div id="inbox-verify-row" class="verify-pills"></div>
+                    <div id="inbox-error-box" class="alert alert-danger hidden" style="margin-bottom:10px;"></div>
+                    <pre id="inbox-detail-body" class="inbox-detail-body"></pre>
+
+                    <details class="crypto-details-box">
+                        <summary>Crypto Details</summary>
+                        <div class="crypto-kv">
+                            <div><label>Ciphertext</label><code id="cd-cipher"></code></div>
+                            <div><label>RSA-Encrypted Key</label><code id="cd-key"></code></div>
+                            <div><label>Stored Hash</label><code id="cd-stored-hash"></code></div>
+                            <div><label>Computed Hash</label><code id="cd-computed-hash"></code></div>
+                            <div><label>Digital Signature</label><code id="cd-sig"></code></div>
+                        </div>
+                    </details>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Compact Hacker Intercept Popup -->
+    <div id="hacker-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-inbox">
+            <div class="modal-header">
+                <div>
+                    <h3>MITM Intercept</h3>
+                    <code id="hacker-route-label" class="agent-mail">No active packet</code>
+                </div>
+                <button type="button" id="close-hacker-btn" class="modal-close" aria-label="Close">✕</button>
+            </div>
+
+            <div class="modal-body">
+                <div id="hacker-empty" class="inbox-empty">
+                    Waiting for encrypted traffic between agents...
+                </div>
+
+                <div id="hacker-active" class="hidden">
+                    <div class="inbox-detail-head" style="margin-bottom:10px;">
+                        <span id="hacker-method-pill" class="algo-pill active-pill">AES-256 + RSA + SHA-256</span>
+                        <span id="hacker-status-pill" class="v-pill ok">Clean</span>
+                    </div>
+
+                    <div class="wire-snippet">
+                        <label>Encrypted Payload (Ciphertext)</label>
+                        <code id="hacker-ciphertext"></code>
+                    </div>
+
+                    <div class="hacker-actions">
+                        <button type="button" id="atk-wrong-key" class="btn btn-atk-purple btn-sm">🔑 Wrong-Key Decrypt</button>
+                        <button type="button" id="atk-tamper" class="btn btn-atk-danger btn-sm">🧬 Tamper Ciphertext</button>
+                        <button type="button" id="atk-forge" class="btn btn-atk-warn btn-sm">✍️ Forge Signature</button>
+                        <button type="button" id="atk-restore" class="btn btn-outline btn-sm">↺ Restore</button>
+                    </div>
+
+                    <pre id="hacker-log" class="hacker-log hidden"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script th:src="@{/js/stage.js}"></script>
+</body>
+</html>
