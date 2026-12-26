@@ -30,6 +30,8 @@ public class DemoUserInitializer implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         seedIfMissing("Agent Alice", "alice@ciphermail.com", "Alice1234!", UserRole.USER);
         seedIfMissing("Agent Bob", "bob@ciphermail.com", "Bob1234!", UserRole.USER);
+        seedIfMissing("Agent Charlie", "charlie@ciphermail.com", "Charlie1234!", UserRole.USER);
+        seedIfMissing("Agent Diana", "diana@ciphermail.com", "Diana1234!", UserRole.USER);
         seedIfMissing("Agent Eve", "hacker@ciphermail.com", "Hacker1234!", UserRole.HACKER_ADMIN);
     }
 

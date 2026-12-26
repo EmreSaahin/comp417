@@ -3,15 +3,22 @@
     const currentUserEmail = (document.body.dataset.userEmail || '').toLowerCase();
     const sessionToken = document.body.dataset.token || '';
 
-    // Agent cards & target switcher
+    // Agent cards & presence indicators
     const leftNameEl = document.getElementById('left-agent-name');
     const leftEmailEl = document.getElementById('left-agent-email');
     const rightNameEl = document.getElementById('right-agent-name');
     const rightEmailEl = document.getElementById('right-agent-email');
+    const statusLeftEl = document.getElementById('status-left');
+    const statusRightEl = document.getElementById('status-right');
+    const statusEveEl = document.getElementById('status-eve');
     const cardLeft = document.getElementById('card-left');
     const cardRight = document.getElementById('card-right');
-    const targetSelect = document.getElementById('target-user-select');
     const sendMailBtn = document.getElementById('send-mail-btn');
+
+    // Agent B Picker modal
+    const pickerModal = document.getElementById('agent-picker-modal');
+    const closePickerBtn = document.getElementById('close-picker-btn');
+    const pickerListEl = document.getElementById('agent-picker-list');
 
     // Compose modal
     const composeModal = document.getElementById('compose-modal');
@@ -41,6 +48,13 @@
     const hackerStatusPill = document.getElementById('hacker-status-pill');
     const hackerCiphertext = document.getElementById('hacker-ciphertext');
     const hackerLog = document.getElementById('hacker-log');
+    const crackConsole = document.getElementById('crack-console');
+    const crackConsoleTitle = document.getElementById('crack-console-title');
+    const crackTimer = document.getElementById('crack-timer');
+    const crackProgressBar = document.getElementById('crack-progress-bar');
+    const crackStepsList = document.getElementById('crack-steps-list');
+    const crackVerdict = document.getElementById('crack-verdict');
+    const atkCrackBtn = document.getElementById('atk-crack');
 
     // Channel wire
     const bridge = document.getElementById('channel-bridge');
@@ -50,8 +64,13 @@
     const wireStatus = document.getElementById('wire-status');
 
     let liveState = null;
+    let onlineEmailSet = new Set();
     let clockOffsetMs = 0;
     let lastDeliveredId = null;
+    let crackedEmailId = null;
+    let crackedDetectedLabel = null;
+    let crackedWasBlocked = false;
+    let isCracking = false;
 
     function escapeHtml(str) {
         return String(str ?? '')
@@ -88,17 +107,83 @@
         return data;
     }
 
-    // ==================== TARGET AGENT SWITCHER ====================
-    targetSelect?.addEventListener('change', () => {
-        const opt = targetSelect.options[targetSelect.selectedIndex];
-        const name = opt.dataset.name || opt.textContent;
-        const email = opt.value;
-        rightNameEl.textContent = name;
+    function setPresencePill(el, online) {
+        if (!el) return;
+        el.classList.toggle('online', online);
+        el.classList.toggle('offline', !online);
+        const label = el.querySelector('span:last-child');
+        if (label) label.textContent = online ? 'Online' : 'Offline';
+    }
+
+    function refreshAllCardPresence() {
+        const leftEmail = (leftEmailEl?.textContent || '').trim().toLowerCase();
+        const rightEmail = (rightEmailEl?.textContent || '').trim().toLowerCase();
+        setPresencePill(statusLeftEl, onlineEmailSet.has(leftEmail));
+        setPresencePill(statusRightEl, onlineEmailSet.has(rightEmail));
+        setPresencePill(statusEveEl, onlineEmailSet.has('hacker@ciphermail.com'));
+    }
+
+    // ==================== AGENT B PICKER MODAL ====================
+    async function openAgentPicker() {
+        if (activeAgent !== 'left') return;
+        pickerModal.classList.remove('hidden');
+        await loadAgentPickerList();
+    }
+
+    async function loadAgentPickerList() {
+        if (!pickerModal || pickerModal.classList.contains('hidden')) return;
+        try {
+            const agents = await api('/api/users/agents');
+            const selectedEmail = (rightEmailEl?.textContent || '').trim().toLowerCase();
+
+            if (agents.length === 0) {
+                pickerListEl.innerHTML = '<div class="inbox-empty">No other registered users yet.</div>';
+                return;
+            }
+
+            pickerListEl.innerHTML = agents.map((a) => {
+                const isSelected = a.email.toLowerCase() === selectedEmail;
+                return `
+                    <div class="picker-row ${isSelected ? 'selected' : ''}"
+                         data-name="${escapeHtml(a.fullName)}"
+                         data-email="${escapeHtml(a.email)}">
+                        <div class="picker-row-info">
+                            <strong>${escapeHtml(a.fullName)} ${isSelected ? '✓' : ''}</strong>
+                            <small>${escapeHtml(a.email)}</small>
+                        </div>
+                        <span class="presence-pill ${a.online ? 'online' : 'offline'}">
+                            <span class="p-dot"></span><span>${a.online ? 'Online' : 'Offline'}</span>
+                        </span>
+                    </div>
+                `;
+            }).join('');
+
+            pickerListEl.querySelectorAll('.picker-row').forEach((row) => {
+                row.addEventListener('click', () => {
+                    selectAgentB(row.dataset.name, row.dataset.email);
+                    pickerModal.classList.add('hidden');
+                });
+            });
+        } catch (err) {
+            pickerListEl.innerHTML = `<div class="inbox-empty">${escapeHtml(err.message)}</div>`;
+        }
+    }
+
+    function selectAgentB(fullName, email) {
+        rightNameEl.textContent = fullName;
         rightEmailEl.textContent = email;
         if (sendMailBtn) {
-            sendMailBtn.dataset.targetName = name;
+            sendMailBtn.dataset.targetName = fullName;
             sendMailBtn.dataset.targetEmail = email;
         }
+        refreshAllCardPresence();
+    }
+
+    // Click anywhere on Agent B card (except the Send Mail icon) to open the Agent Picker
+    cardRight?.addEventListener('click', (e) => {
+        if (activeAgent !== 'left') return;
+        if (e.target.closest('.js-open-compose')) return;
+        openAgentPicker();
     });
 
     // ==================== LIVE SERVER CHANNEL SYNC ====================
@@ -106,6 +191,7 @@
         try {
             const data = await api('/api/channel/live');
             clockOffsetMs = data.serverNowEpochMs - Date.now();
+            onlineEmailSet = new Set((data.onlineEmails || []).map((e) => e.toLowerCase()));
 
             if (inboxBadge) {
                 inboxBadge.textContent = data.unreadInboxCount;
@@ -116,12 +202,16 @@
                 const isNew = !liveState || liveState.emailId !== data.emailId;
                 liveState = data;
                 if (isNew) {
-                    const algos = data.cryptoSuiteLabel.split('+').map((s) => s.trim());
-                    wireAlgos.innerHTML = algos
-                        .map((a) => `<span class="algo-pill active-pill">${escapeHtml(a)}</span>`)
-                        .join('');
+                    if (activeAgent === 'eve') {
+                        wireAlgos.innerHTML = '<span class="algo-pill unknown-pill">CIPHER: UNKNOWN</span>';
+                        resetCrackConsole();
+                    } else {
+                        const algos = data.cryptoSuiteLabel.split('+').map((s) => s.trim());
+                        wireAlgos.innerHTML = algos
+                            .map((a) => `<span class="algo-pill active-pill">${escapeHtml(a)}</span>`)
+                            .join('');
+                    }
                 }
-                // Update Hacker's left/right cards dynamically to whoever is communicating
                 if (activeAgent === 'eve') {
                     leftNameEl.textContent = data.senderName;
                     leftEmailEl.textContent = data.senderEmail;
@@ -147,13 +237,17 @@
                 updateHackerIndicator(false);
                 renderHackerModal();
             }
+
+            refreshAllCardPresence();
+            if (pickerModal && !pickerModal.classList.contains('hidden')) {
+                loadAgentPickerList();
+            }
         } catch (_) {
-            // ignore transient network errors during polling
+            // ignore transient polling errors
         }
     }
 
     function isRightToLeft(state) {
-        // For a normal user (always on the left card), incoming mail travels Right -> Left!
         return activeAgent === 'left' && state.recipientEmail.toLowerCase() === currentUserEmail;
     }
 
@@ -186,7 +280,7 @@
         hackerAttackBtn.classList.toggle('pulse-crimson', inTransit);
     }
 
-    // ==================== COMPOSE & SEND (REAL BACKEND) ====================
+    // ==================== COMPOSE & SEND ====================
     function openComposeModal() {
         const targetName = sendMailBtn?.dataset.targetName || rightNameEl.textContent;
         const targetEmail = sendMailBtn?.dataset.targetEmail || rightEmailEl.textContent;
@@ -234,7 +328,7 @@
         }
     });
 
-    // ==================== INBOX & 4-STEP VERIFICATION (REAL BACKEND) ====================
+    // ==================== INBOX & 4-STEP VERIFICATION ====================
     async function openInboxModal() {
         inboxModal.classList.remove('hidden');
         await loadInboxList();
@@ -298,7 +392,7 @@
 
             document.getElementById('inbox-detail-body').textContent = d.decryptedBody !== null
                 ? d.decryptedBody
-                : '[Decryption blocked — tampered ciphertext rejected by AEAD authentication tag!]';
+                : '[Decryption blocked — tampered ciphertext rejected!]';
 
             document.getElementById('cd-cipher').textContent = d.encryptedBody;
             document.getElementById('cd-key').textContent = d.encryptedSymmetricKey;
@@ -314,7 +408,29 @@
         }
     }
 
-    // ==================== HACKER LIVE INTERCEPT & ATTACKS (REAL BACKEND) ====================
+    // ==================== HACKER LIVE INTERCEPT (BLIND MITM) ====================
+    function sleep(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function resetCrackConsole() {
+        crackedEmailId = null;
+        crackedDetectedLabel = null;
+        crackedWasBlocked = false;
+        isCracking = false;
+        crackConsole?.classList.add('hidden');
+        crackVerdict?.classList.add('hidden');
+        if (crackStepsList) crackStepsList.innerHTML = '';
+        if (crackProgressBar) {
+            crackProgressBar.style.width = '0%';
+            crackProgressBar.classList.remove('bar-blocked');
+        }
+        if (atkCrackBtn) {
+            atkCrackBtn.disabled = false;
+            atkCrackBtn.textContent = '💥 Crack Message';
+        }
+    }
+
     function renderHackerModal() {
         if (!hackerModal || hackerModal.classList.contains('hidden')) return;
         if (!liveState || !liveState.active) {
@@ -326,10 +442,114 @@
         hackerEmpty.classList.add('hidden');
         hackerActive.classList.remove('hidden');
         hackerRouteLabel.textContent = `${liveState.senderEmail} → ${liveState.recipientEmail}`;
-        hackerMethodPill.textContent = liveState.cryptoSuiteLabel;
+
+        // Blind MITM: Hacker does NOT know the cipher until/unless cryptanalysis runs!
+        if (crackedEmailId === liveState.emailId && crackedDetectedLabel) {
+            hackerMethodPill.className = crackedWasBlocked
+                ? 'algo-pill active-pill'
+                : 'algo-pill cracked-pill';
+            hackerMethodPill.textContent = crackedWasBlocked
+                ? `Cipher: ${crackedDetectedLabel}`
+                : `Detected: ${crackedDetectedLabel}`;
+        } else {
+            hackerMethodPill.className = 'algo-pill unknown-pill';
+            hackerMethodPill.textContent = 'Cipher: UNKNOWN';
+        }
+
         hackerStatusPill.className = liveState.tampered ? 'v-pill bad' : 'v-pill ok';
         hackerStatusPill.textContent = liveState.tampered ? 'Tampered' : 'Clean';
         hackerCiphertext.textContent = liveState.ciphertextPreview;
+    }
+
+    async function runBlindCrackSequence() {
+        if (!liveState || !liveState.emailId || isCracking) return;
+        const targetEmailId = liveState.emailId;
+        isCracking = true;
+        crackedEmailId = null;
+        crackedDetectedLabel = null;
+
+        hackerLog.classList.add('hidden');
+        crackConsole.classList.remove('hidden');
+        crackVerdict.classList.add('hidden');
+        crackStepsList.innerHTML = '';
+        crackProgressBar.style.width = '8%';
+        crackProgressBar.classList.remove('bar-blocked');
+        crackConsoleTitle.textContent = 'Running Blind Cryptanalysis...';
+        atkCrackBtn.disabled = true;
+        atkCrackBtn.textContent = '⏳ Cracking...';
+
+        const startedAt = performance.now();
+        const timerHandle = setInterval(() => {
+            const secs = (performance.now() - startedAt) / 1000;
+            crackTimer.textContent = `⏱ ${secs.toFixed(2)}s`;
+        }, 50);
+
+        try {
+            const res = await api(`/api/hacker/packets/${targetEmailId}/crack`, { method: 'POST' });
+            const steps = res.steps || [];
+            const phaseDelays = [750, 950, 1200, 1100];
+
+            for (let i = 0; i < steps.length; i++) {
+                const step = steps[i];
+                const row = document.createElement('div');
+                row.className = 'crack-step';
+                row.innerHTML = `
+                    <div class="crack-step-top">
+                        <span class="crack-step-phase">${escapeHtml(step.phase)}</span>
+                        <span class="step-badge running">SCANNING...</span>
+                    </div>
+                    <div class="crack-step-detail">Testing blindly against raw intercepted ciphertext...</div>
+                `;
+                crackStepsList.appendChild(row);
+
+                const pct = Math.min(92, Math.round(((i + 0.5) / steps.length) * 100));
+                crackProgressBar.style.width = `${pct}%`;
+
+                await sleep(phaseDelays[i] || 900);
+
+                const badgeClass = step.status.toLowerCase();
+                row.querySelector('.step-badge').className = `step-badge ${badgeClass}`;
+                row.querySelector('.step-badge').textContent = step.status;
+                row.querySelector('.crack-step-detail').textContent = step.detail;
+                crackProgressBar.style.width = `${Math.round(((i + 1) / steps.length) * 100)}%`;
+            }
+
+            clearInterval(timerHandle);
+            const totalElapsedSec = ((performance.now() - startedAt) / 1000).toFixed(2);
+            crackTimer.textContent = `⏱ ${totalElapsedSec}s`;
+
+            crackedEmailId = targetEmailId;
+            crackedDetectedLabel = res.detectedCipher || (res.blocked ? 'UNBROKEN' : 'WEAK CIPHER');
+            crackedWasBlocked = Boolean(res.blocked);
+
+            if (!res.blocked) {
+                crackConsoleTitle.textContent = '💥 Cipher Cracked!';
+                crackVerdict.className = 'crack-verdict cracked';
+                crackVerdict.innerHTML = `
+                    <strong>CRACKED (${escapeHtml(res.detectedCipher)})</strong> · Scan Time: <strong>${totalElapsedSec}s</strong> (Brute-Force CPU: <strong>${res.totalDurationMs} ms</strong>)
+                    <div class="crack-plaintext">Recovered Plaintext: "${escapeHtml(res.recoveredPlaintext)}"</div>
+                `;
+            } else {
+                crackConsoleTitle.textContent = '🛡️ Attack Blocked';
+                crackProgressBar.classList.add('bar-blocked');
+                crackVerdict.className = 'crack-verdict blocked';
+                crackVerdict.innerHTML = `
+                    <strong>UNBREAKABLE CIPHER</strong> · Scan Time: <strong>${totalElapsedSec}s</strong> (CPU: ${res.totalDurationMs} ms)<br>
+                    All blind attacks failed — 0 plaintext bytes exposed.
+                `;
+            }
+            crackVerdict.classList.remove('hidden');
+            renderHackerModal();
+        } catch (err) {
+            clearInterval(timerHandle);
+            crackConsole.classList.add('hidden');
+            hackerLog.textContent = `[ERROR] ${err.message}`;
+            hackerLog.classList.remove('hidden');
+        } finally {
+            isCracking = false;
+            atkCrackBtn.disabled = false;
+            atkCrackBtn.textContent = '💥 Crack Message';
+        }
     }
 
     async function runHackerAttack(action) {
@@ -349,13 +569,19 @@
     }
 
     // ==================== EVENT WIRING ====================
-    document.querySelectorAll('.js-open-compose').forEach((b) => b.addEventListener('click', openComposeModal));
+    document.querySelectorAll('.js-open-compose').forEach((b) => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openComposeModal();
+    }));
     document.querySelectorAll('.js-open-inbox').forEach((b) => b.addEventListener('click', openInboxModal));
     document.querySelectorAll('.js-open-hacker').forEach((b) => b.addEventListener('click', () => {
         hackerLog.classList.add('hidden');
         hackerModal.classList.remove('hidden');
         renderHackerModal();
     }));
+
+    closePickerBtn?.addEventListener('click', () => pickerModal.classList.add('hidden'));
+    pickerModal?.addEventListener('click', (e) => { if (e.target === pickerModal) pickerModal.classList.add('hidden'); });
 
     closeComposeBtn?.addEventListener('click', closeComposeModal);
     cancelComposeBtn?.addEventListener('click', closeComposeModal);
@@ -368,12 +594,12 @@
     closeHackerBtn?.addEventListener('click', () => hackerModal.classList.add('hidden'));
     hackerModal?.addEventListener('click', (e) => { if (e.target === hackerModal) hackerModal.classList.add('hidden'); });
 
-    document.getElementById('atk-wrong-key')?.addEventListener('click', () => runHackerAttack('wrong-key'));
+    document.getElementById('atk-crack')?.addEventListener('click', runBlindCrackSequence);
     document.getElementById('atk-tamper')?.addEventListener('click', () => runHackerAttack('tamper'));
     document.getElementById('atk-forge')?.addEventListener('click', () => runHackerAttack('forge'));
     document.getElementById('atk-restore')?.addEventListener('click', () => runHackerAttack('restore'));
 
-    // Live polling + smooth 100ms animation loop
+    // Live polling + smooth animation loop
     pollLiveChannel();
     setInterval(pollLiveChannel, 1000);
     setInterval(animateWireFrame, 100);

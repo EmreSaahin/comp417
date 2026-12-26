@@ -1,5 +1,7 @@
 package com.comp417.ciphermail.dto;
 
+import java.util.Set;
+
 public record LiveChannelResponse(
         boolean active,
         Long emailId,
@@ -13,12 +15,13 @@ public record LiveChannelResponse(
         long serverNowEpochMs,
         boolean tampered,
         String ciphertextPreview,
-        long unreadInboxCount
+        long unreadInboxCount,
+        Set<String> onlineEmails
 ) {
-    public static LiveChannelResponse idle(long serverNowEpochMs, long unreadInboxCount) {
+    public static LiveChannelResponse idle(long serverNowEpochMs, long unreadInboxCount, Set<String> onlineEmails) {
         return new LiveChannelResponse(
                 false, null, null, null, null, null, null,
-                0, 0, serverNowEpochMs, false, null, unreadInboxCount
+                0, 0, serverNowEpochMs, false, null, unreadInboxCount, onlineEmails
         );
     }
 }

@@ -23,11 +23,11 @@ public class HackerApiController {
         this.sessionStore = sessionStore;
     }
 
-    @PostMapping("/packets/{id}/wrong-key")
-    public AttackResultResponse wrongKey(
+    @PostMapping("/packets/{id}/crack")
+    public AttackResultResponse crack(
             @RequestHeader(value = "X-Auth-Token", required = false) String token,
             @PathVariable Long id) {
-        return hackerAttackService.attemptWrongKeyDecrypt(requireUser(token), id);
+        return hackerAttackService.attemptCrackOrWrongKey(requireUser(token), id);
     }
 
     @PostMapping("/packets/{id}/tamper")

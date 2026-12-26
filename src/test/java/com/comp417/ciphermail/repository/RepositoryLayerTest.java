@@ -42,7 +42,7 @@ class RepositoryLayerTest {
         inTransit.setSender(alice);
         inTransit.setRecipient(bob);
         inTransit.setSubject("Secret Plan");
-        inTransit.setCryptoSuite(CryptoSuite.AES256_RSA_SHA256);
+        inTransit.setCryptoSuite(CryptoSuite.AES_256);
         inTransit.setEncryptedBody("CIPHERTEXT");
         inTransit.setBodyIv("IV123");
         inTransit.setEncryptedSymmetricKey("RSA_WRAPPED_KEY");

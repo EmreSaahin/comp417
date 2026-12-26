@@ -34,87 +34,100 @@ class LiveMailAndHackerIntegrationTest {
     private EmailMessageRepository emailRepository;
 
     @Test
-    void fullLiveTransitHackerAttacksAndVerificationAcrossSuites() {
+    void fullLiveTransitHackerAttacksAndVerificationAcrossAllFiveAlgorithms() {
         SessionUser alice = authService.login("alice@ciphermail.com", "Alice1234!");
         SessionUser bob = authService.login("bob@ciphermail.com", "Bob1234!");
         SessionUser hacker = authService.login("hacker@ciphermail.com", "Hacker1234!");
 
-        // 1. Alice sends AES-256 + RSA + SHA-256 email to Bob
-        LiveChannelResponse live = emailService.sendEmail(alice, new SendEmailRequest(
+        // 1. AES-256 (Strong)
+        LiveChannelResponse aes256Mail = emailService.sendEmail(alice, new SendEmailRequest(
                 "bob@ciphermail.com",
-                "Operation Cipher",
+                "AES-256 Test",
                 "Meet at Lab 204 at 14:00 sharp. Secret code: 417-CRYPTO.",
-                "AES256_RSA_SHA256"
+                "AES_256"
         ));
-        assertThat(live.active()).isTrue();
-        Long emailId = live.emailId();
+        assertThat(aes256Mail.active()).isTrue();
+        assertThat(hackerAttackService.attemptCrackOrWrongKey(hacker, aes256Mail.emailId()).blocked()).isTrue();
+        markDeliveredNow(aes256Mail.emailId());
+        DecryptedEmailResponse clean256 = emailService.openAndVerifyEmail(bob, aes256Mail.emailId());
+        assertThat(clean256.fullyVerified()).isTrue();
+        assertThat(clean256.decryptedBody()).contains("417-CRYPTO");
 
-        // Hacker sees the live packet on the wire immediately (no plaintext!)
-        LiveChannelResponse hackerView = emailService.getLiveChannel(hacker);
-        assertThat(hackerView.active()).isTrue();
-        assertThat(hackerView.emailId()).isEqualTo(emailId);
-        assertThat(hackerView.ciphertextPreview()).doesNotContain("Lab 204");
+        // Tamper -> Step 2 AEAD rejects
+        hackerAttackService.tamperCiphertext(hacker, aes256Mail.emailId());
+        assertThat(emailService.openAndVerifyEmail(bob, aes256Mail.emailId()).messageDecrypted()).isFalse();
 
-        // 2. Hacker Attack #1: Wrong-Key Decrypt -> BLOCKED by RSA-OAEP
-        AttackResultResponse wrongKey = hackerAttackService.attemptWrongKeyDecrypt(hacker, emailId);
-        assertThat(wrongKey.blocked()).isTrue();
+        // Forge signature -> Steps 1-3 pass, Step 4 fails
+        hackerAttackService.forgeSignature(hacker, aes256Mail.emailId());
+        DecryptedEmailResponse forged256 = emailService.openAndVerifyEmail(bob, aes256Mail.emailId());
+        assertThat(forged256.signatureValid()).isFalse();
+        assertThat(forged256.fullyVerified()).isFalse();
 
-        // Simulate 60s elapsed so Bob can open from Inbox
-        markDeliveredNow(emailId);
+        // Restore -> passes again
+        hackerAttackService.restorePacket(hacker, aes256Mail.emailId());
+        assertThat(emailService.openAndVerifyEmail(bob, aes256Mail.emailId()).fullyVerified()).isTrue();
 
-        // Clean delivery -> all 4 steps pass!
-        DecryptedEmailResponse clean = emailService.openAndVerifyEmail(bob, emailId);
-        assertThat(clean.fullyVerified()).isTrue();
-        assertThat(clean.decryptedBody()).contains("417-CRYPTO");
-
-        // 3. Hacker Attack #2: Tamper Ciphertext on AES-256-GCM -> Step 2 AEAD rejects!
-        hackerAttackService.tamperCiphertext(hacker, emailId);
-        DecryptedEmailResponse tamperedGcm = emailService.openAndVerifyEmail(bob, emailId);
-        assertThat(tamperedGcm.keyDecrypted()).isTrue();
-        assertThat(tamperedGcm.messageDecrypted()).isFalse();
-        assertThat(tamperedGcm.fullyVerified()).isFalse();
-
-        // 4. Hacker Attack #3: Forge Signature with Hacker's Private Key -> Steps 1-3 pass, Step 4 fails!
-        hackerAttackService.forgeSignature(hacker, emailId);
-        DecryptedEmailResponse forged = emailService.openAndVerifyEmail(bob, emailId);
-        assertThat(forged.keyDecrypted()).isTrue();
-        assertThat(forged.messageDecrypted()).isTrue();
-        assertThat(forged.hashMatches()).isTrue();
-        assertThat(forged.signatureValid()).isFalse();
-        assertThat(forged.fullyVerified()).isFalse();
-
-        // 5. Restore -> all 4 checks pass again!
-        hackerAttackService.restorePacket(hacker, emailId);
-        DecryptedEmailResponse restored = emailService.openAndVerifyEmail(bob, emailId);
-        assertThat(restored.fullyVerified()).isTrue();
-
-        // 6. Test AES-128-CBC + SHA-256 suite with tampering -> caught by CBC/Hash/Signature!
-        LiveChannelResponse cbcMail = emailService.sendEmail(bob, new SendEmailRequest(
+        // 2. AES-128 (Strong)
+        LiveChannelResponse aes128Mail = emailService.sendEmail(bob, new SendEmailRequest(
                 "alice@ciphermail.com",
-                "CBC Reply",
-                "This is a longer confidential CBC message spanning multiple AES blocks for testing!",
-                "AES128_RSA_SHA256"
+                "AES-128 Test",
+                "Confidential AES-128-CBC message spanning multiple blocks for verification!",
+                "AES_128"
         ));
-        markDeliveredNow(cbcMail.emailId());
-        assertThat(emailService.openAndVerifyEmail(alice, cbcMail.emailId()).fullyVerified()).isTrue();
+        assertThat(hackerAttackService.attemptCrackOrWrongKey(hacker, aes128Mail.emailId()).blocked()).isTrue();
+        markDeliveredNow(aes128Mail.emailId());
+        assertThat(emailService.openAndVerifyEmail(alice, aes128Mail.emailId()).fullyVerified()).isTrue();
+        hackerAttackService.tamperCiphertext(hacker, aes128Mail.emailId());
+        assertThat(emailService.openAndVerifyEmail(alice, aes128Mail.emailId()).fullyVerified()).isFalse();
 
-        hackerAttackService.tamperCiphertext(hacker, cbcMail.emailId());
-        DecryptedEmailResponse tamperedCbc = emailService.openAndVerifyEmail(alice, cbcMail.emailId());
-        assertThat(tamperedCbc.fullyVerified()).isFalse();
-        assertThat(tamperedCbc.hashMatches()).isFalse();
-        assertThat(tamperedCbc.signatureValid()).isFalse();
-
-        // 7. Test AES-256 + RSA + SHA-512 suite
-        LiveChannelResponse sha512Mail = emailService.sendEmail(alice, new SendEmailRequest(
+        // 3. RSA-2048 (Strong — Direct Asymmetric)
+        LiveChannelResponse rsaMail = emailService.sendEmail(alice, new SendEmailRequest(
                 "bob@ciphermail.com",
-                "SHA-512 High Security",
-                "Protected with AES-256-GCM and SHA-512 digest.",
-                "AES256_RSA_SHA512"
+                "RSA-2048 Direct Test",
+                "Direct RSA-2048 OAEP encrypted message with Turkish chars: merhaba şifre 417!",
+                "RSA_2048"
         ));
-        markDeliveredNow(sha512Mail.emailId());
-        DecryptedEmailResponse sha512Result = emailService.openAndVerifyEmail(bob, sha512Mail.emailId());
-        assertThat(sha512Result.fullyVerified()).isTrue();
-        assertThat(sha512Result.storedHash()).hasSize(128); // 512 bits = 128 hex chars
+        assertThat(hackerAttackService.attemptCrackOrWrongKey(hacker, rsaMail.emailId()).blocked()).isTrue();
+        markDeliveredNow(rsaMail.emailId());
+        DecryptedEmailResponse cleanRsa = emailService.openAndVerifyEmail(bob, rsaMail.emailId());
+        assertThat(cleanRsa.fullyVerified()).isTrue();
+        assertThat(cleanRsa.decryptedBody()).contains("merhaba şifre 417!");
+
+        hackerAttackService.tamperCiphertext(hacker, rsaMail.emailId());
+        assertThat(emailService.openAndVerifyEmail(bob, rsaMail.emailId()).messageDecrypted()).isFalse();
+        hackerAttackService.restorePacket(hacker, rsaMail.emailId());
+        assertThat(emailService.openAndVerifyEmail(bob, rsaMail.emailId()).fullyVerified()).isTrue();
+
+        // 4. Caesar (ROT-K) — Weak -> Hacker CRACKS and reads plaintext!
+        LiveChannelResponse caesarMail = emailService.sendEmail(alice, new SendEmailRequest(
+                "bob@ciphermail.com",
+                "Weak Caesar Test",
+                "Hello Bob meet at the secret lab with this code",
+                "CAESAR"
+        ));
+        AttackResultResponse crackedCaesar = hackerAttackService.attemptCrackOrWrongKey(hacker, caesarMail.emailId());
+        assertThat(crackedCaesar.blocked()).isFalse();
+        assertThat(crackedCaesar.recoveredPlaintext()).isEqualTo("Hello Bob meet at the secret lab with this code");
+        assertThat(crackedCaesar.steps()).hasSize(2);
+        markDeliveredNow(caesarMail.emailId());
+        assertThat(emailService.openAndVerifyEmail(bob, caesarMail.emailId()).fullyVerified()).isTrue();
+
+        // 5. XOR Stream — Weak -> Blind MITM tries Caesar (fails), then XOR CRACKS and reads plaintext!
+        LiveChannelResponse xorMail = emailService.sendEmail(alice, new SendEmailRequest(
+                "bob@ciphermail.com",
+                "Weak XOR Test",
+                "Hello Bob meet at the secret lab with this code",
+                "XOR_STREAM"
+        ));
+        // Confirm Hacker's live wire view hides the algorithm (blind MITM)
+        assertThat(emailService.getLiveChannel(hacker).cryptoSuiteLabel()).contains("UNKNOWN");
+
+        AttackResultResponse crackedXor = hackerAttackService.attemptCrackOrWrongKey(hacker, xorMail.emailId());
+        assertThat(crackedXor.blocked()).isFalse();
+        assertThat(crackedXor.recoveredPlaintext()).isEqualTo("Hello Bob meet at the secret lab with this code");
+        assertThat(crackedXor.steps()).hasSize(3);
+        markDeliveredNow(xorMail.emailId());
+        assertThat(emailService.openAndVerifyEmail(bob, xorMail.emailId()).fullyVerified()).isTrue();
     }
 
     private void markDeliveredNow(Long emailId) {

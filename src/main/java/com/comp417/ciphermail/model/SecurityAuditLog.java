@@ -24,7 +24,7 @@ public class SecurityAuditLog {
     private String userEmail;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "event_type", nullable = false, length = 32)
+    @Column(name = "event_type", nullable = false, columnDefinition = "VARCHAR(32)")
     private SecurityEventType eventType;
 
     @Column(nullable = false, length = 400)

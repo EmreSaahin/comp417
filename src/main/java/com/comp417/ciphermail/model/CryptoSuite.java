@@ -1,47 +1,26 @@
 package com.comp417.ciphermail.model;
 
 /**
- * Cryptographic suites selectable by users when sending an email.
- * Every suite uses built-in, currently secure algorithms (COMP417 Rules 6 & 7).
+ * Standalone encryption methods taught in COMP417 lecture slides (Weeks 2-12):
+ * - 3 Strong algorithms (AES-256, AES-128, RSA-2048) — unbreakable by Hacker
+ * - 2 Weak historical algorithms (Caesar ROT-K, XOR Stream) — crackable live by Hacker
  */
 public enum CryptoSuite {
 
-    AES256_RSA_SHA256("AES-256 + RSA + SHA-256", "AES-256-GCM", "RSA-2048-OAEP", "SHA-256", "SHA256withRSA"),
-    AES128_RSA_SHA256("AES-128 + RSA + SHA-256", "AES-128-CBC", "RSA-2048-OAEP", "SHA-256", "SHA256withRSA"),
-    AES256_RSA_SHA512("AES-256 + RSA + SHA-512", "AES-256-GCM", "RSA-2048-OAEP", "SHA-512", "SHA512withRSA");
+    AES_256("AES-256", false),
+    AES_128("AES-128", false),
+    RSA_2048("RSA-2048", false),
+    CAESAR("Caesar (ROT-K) — Weak", true),
+    XOR_STREAM("XOR Stream — Weak", true);
 
     private final String label;
-    private final String symmetricAlgorithm;
-    private final String asymmetricAlgorithm;
-    private final String hashAlgorithm;
-    private final String signatureAlgorithm;
+    private final boolean weak;
 
-    CryptoSuite(String label, String symmetricAlgorithm, String asymmetricAlgorithm,
-                String hashAlgorithm, String signatureAlgorithm) {
+    CryptoSuite(String label, boolean weak) {
         this.label = label;
-        this.symmetricAlgorithm = symmetricAlgorithm;
-        this.asymmetricAlgorithm = asymmetricAlgorithm;
-        this.hashAlgorithm = hashAlgorithm;
-        this.signatureAlgorithm = signatureAlgorithm;
+        this.weak = weak;
     }
 
-    public String getLabel() {
-        return label;
-    }
-
-    public String getSymmetricAlgorithm() {
-        return symmetricAlgorithm;
-    }
-
-    public String getAsymmetricAlgorithm() {
-        return asymmetricAlgorithm;
-    }
-
-    public String getHashAlgorithm() {
-        return hashAlgorithm;
-    }
-
-    public String getSignatureAlgorithm() {
-        return signatureAlgorithm;
-    }
+    public String getLabel() { return label; }
+    public boolean isWeak() { return weak; }
 }

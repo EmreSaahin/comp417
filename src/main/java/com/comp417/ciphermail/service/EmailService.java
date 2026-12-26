@@ -1,17 +1,16 @@
 package com.comp417.ciphermail.service;
 
 import com.comp417.ciphermail.crypto.asymmetric.AsymmetricCipher;
+import com.comp417.ciphermail.crypto.asymmetric.RsaDirectMessageCipher;
 import com.comp417.ciphermail.crypto.hash.HashAlgorithm;
-import com.comp417.ciphermail.crypto.hash.Sha256Hash;
-import com.comp417.ciphermail.crypto.hash.Sha512Hash;
 import com.comp417.ciphermail.crypto.key.RsaKeyVault;
 import com.comp417.ciphermail.crypto.signature.DigitalSignature;
-import com.comp417.ciphermail.crypto.signature.RsaSha256Signature;
-import com.comp417.ciphermail.crypto.signature.RsaSha512Signature;
 import com.comp417.ciphermail.crypto.symmetric.Aes128CbcCipher;
 import com.comp417.ciphermail.crypto.symmetric.Aes256GcmCipher;
+import com.comp417.ciphermail.crypto.symmetric.CaesarRotKCipher;
 import com.comp417.ciphermail.crypto.symmetric.SymmetricCipher;
 import com.comp417.ciphermail.crypto.symmetric.SymmetricCipher.EncryptedPayload;
+import com.comp417.ciphermail.crypto.symmetric.WeakXorStreamCipher;
 import com.comp417.ciphermail.dto.DecryptedEmailResponse;
 import com.comp417.ciphermail.dto.InboxItemResponse;
 import com.comp417.ciphermail.dto.LiveChannelResponse;
@@ -33,8 +32,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Core hybrid email workflow directly implementing COMP417 Requirements 2, 3, and 4.
- * Delegates every cryptographic step to its dedicated single-responsibility algorithm class.
+ * Core email encryption & verification workflow implementing COMP417 Requirements 2, 3, and 4.
+ * Supports 5 standalone algorithms (each in its own file):
+ * - Strong: AES-256, AES-128, RSA-2048
+ * - Weak (Week 2 demo): Caesar (ROT-K), XOR Stream
  */
 @Service
 public class EmailService {
@@ -46,35 +47,41 @@ public class EmailService {
     private final RsaKeyVault keyVault;
     private final Aes256GcmCipher aes256Gcm;
     private final Aes128CbcCipher aes128Cbc;
+    private final CaesarRotKCipher caesarCipher;
+    private final WeakXorStreamCipher weakXorCipher;
     private final AsymmetricCipher rsaOaep;
-    private final Sha256Hash sha256;
-    private final Sha512Hash sha512;
-    private final RsaSha256Signature rsaSha256Sig;
-    private final RsaSha512Signature rsaSha512Sig;
+    private final RsaDirectMessageCipher rsaDirectCipher;
+    private final HashAlgorithm sha256;
+    private final DigitalSignature rsaSha256Sig;
     private final AuditLogService auditLogService;
+    private final TabSessionStore sessionStore;
 
     public EmailService(EmailMessageRepository emailRepository,
                         UserRepository userRepository,
                         RsaKeyVault keyVault,
                         Aes256GcmCipher aes256Gcm,
                         Aes128CbcCipher aes128Cbc,
+                        CaesarRotKCipher caesarCipher,
+                        WeakXorStreamCipher weakXorCipher,
                         AsymmetricCipher rsaOaep,
-                        Sha256Hash sha256,
-                        Sha512Hash sha512,
-                        RsaSha256Signature rsaSha256Sig,
-                        RsaSha512Signature rsaSha512Sig,
-                        AuditLogService auditLogService) {
+                        RsaDirectMessageCipher rsaDirectCipher,
+                        HashAlgorithm sha256,
+                        DigitalSignature rsaSha256Sig,
+                        AuditLogService auditLogService,
+                        TabSessionStore sessionStore) {
         this.emailRepository = emailRepository;
         this.userRepository = userRepository;
         this.keyVault = keyVault;
         this.aes256Gcm = aes256Gcm;
         this.aes128Cbc = aes128Cbc;
+        this.caesarCipher = caesarCipher;
+        this.weakXorCipher = weakXorCipher;
         this.rsaOaep = rsaOaep;
+        this.rsaDirectCipher = rsaDirectCipher;
         this.sha256 = sha256;
-        this.sha512 = sha512;
         this.rsaSha256Sig = rsaSha256Sig;
-        this.rsaSha512Sig = rsaSha512Sig;
         this.auditLogService = auditLogService;
+        this.sessionStore = sessionStore;
     }
 
     @Transactional
@@ -94,24 +101,31 @@ public class EmailService {
                 .orElseThrow(() -> new IllegalArgumentException("Recipient not found: " + recipientEmail));
 
         CryptoSuite suite = parseSuite(request.cryptoSuite());
-        SymmetricCipher symmetricCipher = symmetricFor(suite);
-        HashAlgorithm hashAlgorithm = hashFor(suite);
-        DigitalSignature digitalSignature = signatureFor(suite);
-
-        // Requirement 2.1: Encrypt email content using a fresh random symmetric key
-        SecretKey sessionKey = symmetricCipher.generateKey();
-        EncryptedPayload encryptedBody = symmetricCipher.encrypt(request.body(), sessionKey);
-
-        // Requirement 2.2: Encrypt the symmetric key using the recipient's RSA public key
         PublicKey recipientPublicKey = keyVault.decodePublicKey(recipient.getPublicKey());
-        String encryptedSymmetricKey = rsaOaep.encryptKey(sessionKey, recipientPublicKey);
 
-        // Requirement 3.1: Generate a secure hash of the email
+        String encryptedBodyText;
+        String bodyIv;
+        String encryptedSymmetricKey;
+
+        if (suite == CryptoSuite.RSA_2048) {
+            // Standalone Asymmetric Mode: encrypt email directly with recipient's RSA-2048 Public Key
+            encryptedBodyText = rsaDirectCipher.encryptMessage(request.body(), recipientPublicKey);
+            bodyIv = "NONE (Direct RSA-2048)";
+            encryptedSymmetricKey = "DIRECT_RSA_2048";
+        } else {
+            // Symmetric / Hybrid Mode: encrypt body with selected cipher + wrap key with recipient's RSA Public Key
+            SymmetricCipher symmetricCipher = symmetricFor(suite);
+            SecretKey sessionKey = symmetricCipher.generateKey();
+            EncryptedPayload encryptedBody = symmetricCipher.encrypt(request.body(), sessionKey);
+            encryptedBodyText = encryptedBody.ciphertextBase64();
+            bodyIv = encryptedBody.ivBase64();
+            encryptedSymmetricKey = rsaOaep.encryptKey(sessionKey, recipientPublicKey);
+        }
+
+        // Integrity & Authentication: SHA-256 hash + sender's RSA digital signature
         String canonical = buildCanonicalText(sender.getEmail(), recipient.getEmail(), request.subject().trim(), request.body());
-        String messageHash = hashAlgorithm.hash(canonical);
-
-        // Requirement 3.2: Digitally sign the hash using the sender's private key
-        String signature = digitalSignature.sign(messageHash, senderSession.privateKey());
+        String messageHash = sha256.hash(canonical);
+        String signature = rsaSha256Sig.sign(messageHash, senderSession.privateKey());
 
         Instant now = Instant.now();
         EmailMessage message = new EmailMessage();
@@ -119,12 +133,12 @@ public class EmailService {
         message.setRecipient(recipient);
         message.setSubject(request.subject().trim());
         message.setCryptoSuite(suite);
-        message.setEncryptedBody(encryptedBody.ciphertextBase64());
-        message.setBodyIv(encryptedBody.ivBase64());
+        message.setEncryptedBody(encryptedBodyText);
+        message.setBodyIv(bodyIv);
         message.setEncryptedSymmetricKey(encryptedSymmetricKey);
         message.setMessageHash(messageHash);
         message.setDigitalSignature(signature);
-        message.setOriginalEncryptedBody(encryptedBody.ciphertextBase64());
+        message.setOriginalEncryptedBody(encryptedBodyText);
         message.setOriginalDigitalSignature(signature);
         message.setSentAt(now);
         message.setDeliverAt(now.plusSeconds(TRANSIT_DURATION_SECONDS));
@@ -136,7 +150,7 @@ public class EmailService {
                         + " using " + suite.getLabel());
 
         long unread = emailRepository.countByRecipientIdAndIsReadFalseAndDeliverAtLessThanEqual(sender.getId(), now);
-        return toLiveResponse(saved, now, unread);
+        return toLiveResponse(saved, now, unread, false);
     }
 
     @Transactional(readOnly = true)
@@ -147,8 +161,8 @@ public class EmailService {
                 : emailRepository.countByRecipientIdAndIsReadFalseAndDeliverAtLessThanEqual(viewer.id(), now);
 
         return emailRepository.findFirstByDeliverAtAfterOrderBySentAtDesc(now)
-                .map(msg -> toLiveResponse(msg, now, unread))
-                .orElseGet(() -> LiveChannelResponse.idle(now.toEpochMilli(), unread));
+                .map(msg -> toLiveResponse(msg, now, unread, viewer.isHacker()))
+                .orElseGet(() -> LiveChannelResponse.idle(now.toEpochMilli(), unread, sessionStore.getOnlineEmails()));
     }
 
     @Transactional(readOnly = true)
@@ -183,9 +197,6 @@ public class EmailService {
         }
 
         CryptoSuite suite = msg.getCryptoSuite();
-        SymmetricCipher symmetricCipher = symmetricFor(suite);
-        HashAlgorithm hashAlgorithm = hashFor(suite);
-        DigitalSignature digitalSignature = signatureFor(suite);
         PublicKey senderPublicKey = keyVault.decodePublicKey(msg.getSender().getPublicKey());
 
         if (!msg.isRead()) {
@@ -193,35 +204,48 @@ public class EmailService {
             emailRepository.save(msg);
         }
 
-        // Requirement 4.1: Recipient decrypts the symmetric key using their private key
-        SecretKey sessionKey;
-        try {
-            sessionKey = rsaOaep.decryptKey(msg.getEncryptedSymmetricKey(), recipient.privateKey());
-        } catch (CryptoException ex) {
-            auditLogService.record(recipient.email(), SecurityEventType.VERIFICATION_FAILED,
-                    "Email #" + msg.getId() + " failed RSA key decryption.");
-            return buildVerificationResponse(msg, false, false, false, false, null, null,
-                    "Step 1 Failed: Could not decrypt symmetric key with your RSA private key.");
-        }
-
-        // Requirement 4.2: Recipient decrypts the email content using the symmetric key
         String decryptedBody;
-        try {
-            decryptedBody = symmetricCipher.decrypt(msg.getEncryptedBody(), msg.getBodyIv(), sessionKey);
-        } catch (CryptoException ex) {
-            auditLogService.record(recipient.email(), SecurityEventType.VERIFICATION_FAILED,
-                    "Email #" + msg.getId() + " failed " + symmetricCipher.algorithmName() + " decryption (tampering detected).");
-            return buildVerificationResponse(msg, true, false, false, false, null, null,
-                    "Step 2 Failed: " + symmetricCipher.algorithmName() + " rejected tampered ciphertext!");
+        if (suite == CryptoSuite.RSA_2048) {
+            try {
+                decryptedBody = rsaDirectCipher.decryptMessage(msg.getEncryptedBody(), recipient.privateKey());
+            } catch (CryptoException ex) {
+                auditLogService.record(recipient.email(), SecurityEventType.VERIFICATION_FAILED,
+                        "Email #" + msg.getId() + " failed RSA-2048 decryption (tampering detected).");
+                return buildVerificationResponse(msg, true, false, false, false, null, null,
+                        "Step 2 Failed: RSA-2048 OAEP rejected tampered ciphertext!");
+            }
+        } else {
+            SymmetricCipher symmetricCipher = symmetricFor(suite);
+
+            // Step 1: Decrypt symmetric key using recipient's RSA private key
+            SecretKey sessionKey;
+            try {
+                sessionKey = rsaOaep.decryptKey(msg.getEncryptedSymmetricKey(), recipient.privateKey());
+            } catch (CryptoException ex) {
+                auditLogService.record(recipient.email(), SecurityEventType.VERIFICATION_FAILED,
+                        "Email #" + msg.getId() + " failed RSA key decryption.");
+                return buildVerificationResponse(msg, false, false, false, false, null, null,
+                        "Step 1 Failed: Could not decrypt symmetric key with your RSA private key.");
+            }
+
+            // Step 2: Decrypt email content using the symmetric cipher
+            try {
+                decryptedBody = symmetricCipher.decrypt(msg.getEncryptedBody(), msg.getBodyIv(), sessionKey);
+            } catch (CryptoException ex) {
+                auditLogService.record(recipient.email(), SecurityEventType.VERIFICATION_FAILED,
+                        "Email #" + msg.getId() + " failed " + symmetricCipher.algorithmName() + " decryption (tampering detected).");
+                return buildVerificationResponse(msg, true, false, false, false, null, null,
+                        "Step 2 Failed: " + symmetricCipher.algorithmName() + " rejected tampered ciphertext!");
+            }
         }
 
-        // Requirement 4.3: Recipient recomputes and verifies the hash for message integrity
+        // Step 3: Recompute SHA-256 hash and verify integrity
         String canonical = buildCanonicalText(msg.getSender().getEmail(), msg.getRecipient().getEmail(), msg.getSubject(), decryptedBody);
-        String computedHash = hashAlgorithm.hash(canonical);
-        boolean hashMatches = hashAlgorithm.matches(canonical, msg.getMessageHash());
+        String computedHash = sha256.hash(canonical);
+        boolean hashMatches = sha256.matches(canonical, msg.getMessageHash());
 
-        // Requirement 4.4: Recipient verifies sender's digital signature using sender's public key
-        boolean signatureValid = digitalSignature.verify(computedHash, msg.getDigitalSignature(), senderPublicKey);
+        // Step 4: Verify sender's RSA digital signature
+        boolean signatureValid = rsaSha256Sig.verify(computedHash, msg.getDigitalSignature(), senderPublicKey);
 
         String error = null;
         if (!hashMatches && !signatureValid) {
@@ -246,33 +270,26 @@ public class EmailService {
 
     public SymmetricCipher symmetricFor(CryptoSuite suite) {
         return switch (suite) {
-            case AES256_RSA_SHA256, AES256_RSA_SHA512 -> aes256Gcm;
-            case AES128_RSA_SHA256 -> aes128Cbc;
+            case AES_256 -> aes256Gcm;
+            case AES_128 -> aes128Cbc;
+            case CAESAR -> caesarCipher;
+            case XOR_STREAM -> weakXorCipher;
+            case RSA_2048 -> throw new IllegalArgumentException("RSA-2048 uses direct asymmetric encryption, not a symmetric cipher.");
         };
     }
 
-    public HashAlgorithm hashFor(CryptoSuite suite) {
-        return switch (suite) {
-            case AES256_RSA_SHA256, AES128_RSA_SHA256 -> sha256;
-            case AES256_RSA_SHA512 -> sha512;
-        };
-    }
-
-    public DigitalSignature signatureFor(CryptoSuite suite) {
-        return switch (suite) {
-            case AES256_RSA_SHA256, AES128_RSA_SHA256 -> rsaSha256Sig;
-            case AES256_RSA_SHA512 -> rsaSha512Sig;
-        };
+    public DigitalSignature signatureAlgorithm() {
+        return rsaSha256Sig;
     }
 
     private CryptoSuite parseSuite(String raw) {
         if (raw == null || raw.isBlank()) {
-            return CryptoSuite.AES256_RSA_SHA256;
+            return CryptoSuite.AES_256;
         }
         try {
             return CryptoSuite.valueOf(raw.trim());
         } catch (IllegalArgumentException ex) {
-            return CryptoSuite.AES256_RSA_SHA256;
+            return CryptoSuite.AES_256;
         }
     }
 
@@ -280,7 +297,7 @@ public class EmailService {
         return senderEmail + "\n" + recipientEmail + "\n" + subject + "\n" + body;
     }
 
-    private LiveChannelResponse toLiveResponse(EmailMessage msg, Instant now, long unread) {
+    private LiveChannelResponse toLiveResponse(EmailMessage msg, Instant now, long unread, boolean blindViewer) {
         return new LiveChannelResponse(
                 true,
                 msg.getId(),
@@ -288,13 +305,14 @@ public class EmailService {
                 msg.getSender().getEmail(),
                 msg.getRecipient().getFullName(),
                 msg.getRecipient().getEmail(),
-                msg.getCryptoSuite().getLabel(),
+                blindViewer ? "UNKNOWN (Blind MITM)" : msg.getCryptoSuite().getLabel(),
                 msg.getSentAt().toEpochMilli(),
                 msg.getDeliverAt().toEpochMilli(),
                 now.toEpochMilli(),
                 msg.isTampered(),
                 msg.getEncryptedBody(),
-                unread
+                unread,
+                sessionStore.getOnlineEmails()
         );
     }
 

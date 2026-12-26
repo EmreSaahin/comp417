@@ -34,8 +34,8 @@ public class EmailMessage {
     private String subject;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "crypto_suite", nullable = false, length = 32)
-    private CryptoSuite cryptoSuite = CryptoSuite.AES256_RSA_SHA256;
+    @Column(name = "crypto_suite", nullable = false, columnDefinition = "VARCHAR(32)")
+    private CryptoSuite cryptoSuite = CryptoSuite.AES_256;
 
     @Column(name = "encrypted_body", nullable = false, columnDefinition = "CLOB")
     private String encryptedBody;

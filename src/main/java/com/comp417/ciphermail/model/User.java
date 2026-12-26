@@ -31,7 +31,7 @@ public class User {
     private String passwordHash;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
+    @Column(nullable = false, columnDefinition = "VARCHAR(20)")
     private UserRole role = UserRole.USER;
 
     @Column(name = "public_key", nullable = false, columnDefinition = "CLOB")

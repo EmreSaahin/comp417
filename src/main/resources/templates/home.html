@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CipherMail — Agent Network</title>
-    <link rel="stylesheet" th:href="@{/css/ciphermail.css}">
+    <link rel="stylesheet" th:href="@{/css/ciphermail.css(v=3)}">
 </head>
 <body class="stage-body"
       th:attr="data-active-agent=${activeAgent},data-user-email=${currentUser.email},data-token=${sessionToken}">
@@ -58,6 +58,10 @@
                     <h3 id="left-agent-name" th:text="${leftAgent != null ? leftAgent.fullName : 'Agent Alice'}">Agent Alice</h3>
                     <code id="left-agent-email" class="agent-mail"
                           th:text="${leftAgent != null ? leftAgent.email : 'alice@ciphermail.com'}">alice@ciphermail.com</code>
+                    <div id="status-left" class="presence-pill"
+                         th:classappend="${leftOnline} ? ' online' : ' offline'">
+                        <span class="p-dot"></span><span th:text="${leftOnline} ? 'Online' : 'Offline'">Online</span>
+                    </div>
 
                     <!-- Inbox icon under logged-in user -->
                     <button th:if="${activeAgent == 'left'}" type="button"
@@ -74,9 +78,14 @@
                 <!-- ENCRYPTED CHANNEL BRIDGE -->
                 <div id="channel-bridge" class="channel-bridge">
                     <div id="wire-algos" class="channel-pills">
-                        <span class="algo-pill">AES-256</span>
-                        <span class="algo-pill">RSA</span>
-                        <span class="algo-pill">SHA-256</span>
+                        <th:block th:if="${activeAgent == 'eve'}">
+                            <span class="algo-pill unknown-pill">BLIND MITM TAP</span>
+                        </th:block>
+                        <th:block th:if="${activeAgent != 'eve'}">
+                            <span class="algo-pill">AES-256</span>
+                            <span class="algo-pill">AES-128</span>
+                            <span class="algo-pill">RSA-2048</span>
+                        </th:block>
                     </div>
 
                     <div class="wire-track">
@@ -104,10 +113,13 @@
                     </div>
                 </div>
 
-                <!-- RIGHT AGENT CARD (Recipient user — dynamically switchable if >1 registered users) -->
-                <article id="card-right" class="agent-card agent-bob">
+                <!-- RIGHT AGENT CARD (Click card to pick any registered agent + see Online/Offline status) -->
+                <article id="card-right" class="agent-card agent-bob"
+                         th:classappend="${activeAgent == 'left'} ? ' clickable-agent'"
+                         th:title="${activeAgent == 'left'} ? 'Click to select Agent B' : ''">
                     <div class="badge-row">
                         <span class="role-badge badge-emerald">AGENT B</span>
+                        <span th:if="${activeAgent == 'left'}" class="switch-hint">Switch ▾</span>
                     </div>
                     <div class="agent-avatar avatar-emerald">
                         <svg viewBox="0 0 64 64" fill="none">
@@ -121,18 +133,13 @@
                             <path d="M27 44l5 8 5-8" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
                         </svg>
                     </div>
-                    <h3 id="right-agent-name" th:text="${rightAgent != null ? rightAgent.fullName : 'Agent Bob'}">Agent Bob</h3>
+                    <h3 id="right-agent-name" th:text="${rightAgent != null ? rightAgent.fullName : 'Select Agent'}">Agent Bob</h3>
                     <code id="right-agent-email" class="agent-mail"
-                          th:text="${rightAgent != null ? rightAgent.email : 'bob@ciphermail.com'}">bob@ciphermail.com</code>
-
-                    <!-- Switch target user when more than 1 other registered user exists -->
-                    <select th:if="${activeAgent == 'left' and otherUsers.size() > 1}"
-                            id="target-user-select" class="agent-select">
-                        <option th:each="u : ${otherUsers}"
-                                th:value="${u.email}"
-                                th:attr="data-name=${u.fullName}"
-                                th:text="${u.fullName}"></option>
-                    </select>
+                          th:text="${rightAgent != null ? rightAgent.email : '—'}">bob@ciphermail.com</code>
+                    <div id="status-right" class="presence-pill"
+                         th:classappend="${rightOnline} ? ' online' : ' offline'">
+                        <span class="p-dot"></span><span th:text="${rightOnline} ? 'Online' : 'Offline'">Offline</span>
+                    </div>
 
                     <!-- Send Mail icon under target agent -->
                     <button th:if="${activeAgent == 'left' and rightAgent != null}" type="button"
@@ -148,7 +155,7 @@
                 </article>
             </div>
 
-            <!-- BOTTOM CENTER: AGENT EVE (HACKER / ADMIN) -->
+            <!-- BOTTOM CENTER: AGENT EVE (HACKER / ADMIN — Fixed Interceptor) -->
             <div class="schema-bottom-row">
                 <article id="card-eve" class="agent-card agent-eve"
                          th:classappend="${activeAgent == 'eve'} ? ' is-you'">
@@ -168,6 +175,10 @@
                     </div>
                     <h3>Agent Eve</h3>
                     <code class="agent-mail">hacker@ciphermail.com</code>
+                    <div id="status-eve" class="presence-pill"
+                         th:classappend="${eveOnline} ? ' online' : ' offline'">
+                        <span class="p-dot"></span><span th:text="${eveOnline} ? 'Online' : 'Offline'">Offline</span>
+                    </div>
 
                     <!-- Intercept & Attack icon under Eve when logged in as Hacker -->
                     <button th:if="${activeAgent == 'eve'}" type="button"
@@ -185,6 +196,22 @@
         </section>
     </main>
 
+    <!-- Select Agent B Popup (Online / Offline User Directory) -->
+    <div id="agent-picker-modal" class="modal-backdrop hidden">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3>Select Agent B</h3>
+                    <small class="picker-sub">Registered users &amp; live status</small>
+                </div>
+                <button type="button" id="close-picker-btn" class="modal-close" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-body">
+                <div id="agent-picker-list" class="agent-picker-list"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Compact Compose Popup -->
     <div id="compose-modal" class="modal-backdrop hidden">
         <div class="modal-card">
@@ -200,9 +227,15 @@
                 <div class="form-group">
                     <label for="crypto-suite">Encryption Method</label>
                     <select id="crypto-suite" name="cryptoSuite">
-                        <option value="AES256_RSA_SHA256">AES-256 + RSA + SHA-256</option>
-                        <option value="AES128_RSA_SHA256">AES-128 + RSA + SHA-256</option>
-                        <option value="AES256_RSA_SHA512">AES-256 + RSA + SHA-512</option>
+                        <optgroup label="🔒 Strong (Unbreakable)">
+                            <option value="AES_256">AES-256</option>
+                            <option value="AES_128">AES-128</option>
+                            <option value="RSA_2048">RSA-2048</option>
+                        </optgroup>
+                        <optgroup label="⚠️ Weak (Crackable by Hacker)">
+                            <option value="CAESAR">Caesar (ROT-K) — Weak</option>
+                            <option value="XOR_STREAM">XOR Stream — Weak</option>
+                        </optgroup>
                     </select>
                 </div>
 
@@ -287,20 +320,32 @@
 
                 <div id="hacker-active" class="hidden">
                     <div class="inbox-detail-head" style="margin-bottom:10px;">
-                        <span id="hacker-method-pill" class="algo-pill active-pill">AES-256 + RSA + SHA-256</span>
+                        <span id="hacker-method-pill" class="algo-pill unknown-pill">Cipher: UNKNOWN</span>
                         <span id="hacker-status-pill" class="v-pill ok">Clean</span>
                     </div>
 
                     <div class="wire-snippet">
-                        <label>Encrypted Payload (Ciphertext)</label>
+                        <label>Intercepted Ciphertext (Raw Wire Capture)</label>
                         <code id="hacker-ciphertext"></code>
                     </div>
 
                     <div class="hacker-actions">
-                        <button type="button" id="atk-wrong-key" class="btn btn-atk-purple btn-sm">🔑 Wrong-Key Decrypt</button>
+                        <button type="button" id="atk-crack" class="btn btn-atk-purple btn-sm">💥 Crack Message</button>
                         <button type="button" id="atk-tamper" class="btn btn-atk-danger btn-sm">🧬 Tamper Ciphertext</button>
                         <button type="button" id="atk-forge" class="btn btn-atk-warn btn-sm">✍️ Forge Signature</button>
                         <button type="button" id="atk-restore" class="btn btn-outline btn-sm">↺ Restore</button>
+                    </div>
+
+                    <div id="crack-console" class="crack-console hidden">
+                        <div class="crack-console-head">
+                            <span id="crack-console-title" class="crack-title">Running Blind Cryptanalysis...</span>
+                            <span id="crack-timer" class="crack-timer">⏱ 0.00s</span>
+                        </div>
+                        <div class="crack-progress-track">
+                            <div id="crack-progress-bar" class="crack-progress-bar"></div>
+                        </div>
+                        <div id="crack-steps-list" class="crack-steps-list"></div>
+                        <div id="crack-verdict" class="crack-verdict hidden"></div>
                     </div>
 
                     <pre id="hacker-log" class="hacker-log hidden"></pre>
@@ -309,6 +354,6 @@
         </div>
     </div>
 
-    <script th:src="@{/js/stage.js}"></script>
+    <script th:src="@{/js/stage.js(v=5)}"></script>
 </body>
 </html>

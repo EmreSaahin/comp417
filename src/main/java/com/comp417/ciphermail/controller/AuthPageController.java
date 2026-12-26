@@ -104,6 +104,9 @@ public class AuthPageController {
         model.addAttribute("activeAgent", activeAgent);
         model.addAttribute("leftAgent", leftAgent);
         model.addAttribute("rightAgent", rightAgent);
+        model.addAttribute("leftOnline", leftAgent != null && sessionStore.isOnline(leftAgent.getEmail()));
+        model.addAttribute("rightOnline", rightAgent != null && sessionStore.isOnline(rightAgent.getEmail()));
+        model.addAttribute("eveOnline", sessionStore.isOnline("hacker@ciphermail.com"));
         model.addAttribute("otherUsers", otherUsers);
         return "home";
     }
